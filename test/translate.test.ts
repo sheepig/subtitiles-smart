@@ -42,7 +42,7 @@ global.Worker = MockWorker as any;
 // Mock LLM
 vi.mock('../src/services/llm', () => ({
     callLLM: vi.fn().mockResolvedValue({
-        content: 'Translated Text',
+        content: '{"result": {"1": "Translated Text", "2": "Translated Text"}}',
         usage: { total_tokens: 10 }
     })
 }));
@@ -142,7 +142,7 @@ describe('Translation Service', () => {
         });
 
         it('should use custom system prompt when provided', async () => {
-            const spy = vi.fn().mockResolvedValue({ content: 'Translated Text' });
+            const spy = vi.fn().mockResolvedValue({ content: '{"result": {"1": "Translated Text", "2": "Translated Text"}}' });
             (await import('../src/services/llm')).callLLM = spy as any;
 
             const customPrompt = 'Custom System Prompt';

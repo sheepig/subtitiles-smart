@@ -21,6 +21,7 @@ interface MergeConfig {
     preLlmPatterns: string[]; // New
     postLlmPatterns: string[]; // New
     strategy: 'local' | 'api';
+    localLanguageMode?: 'en' | 'other';
     llmProvider: LLMProviderName;
     apiKey: string;
     model: string;
@@ -45,6 +46,7 @@ export const MergeModule: React.FC<MergeModuleProps> = ({ onBack }) => {
         preLlmPatterns: [...DEFAULT_PRE_LLM_PATTERNS],
         postLlmPatterns: [...DEFAULT_POST_LLM_PATTERNS],
         strategy: 'local',
+        localLanguageMode: 'en',
         llmProvider: 'deepseek',
         apiKey: '',
         model: '',
@@ -182,7 +184,8 @@ export const MergeModule: React.FC<MergeModuleProps> = ({ onBack }) => {
             const mergeResult = await mergeSubtitles(items, {
                 strategy: config.strategy,
                 language: config.language,
-                maxMergeCount: (config.language === 'ja' && config.strategy === 'local') ? 1 : config.maxMergeCount,
+                localLanguageMode: config.localLanguageMode,
+                maxMergeCount: (config.strategy === 'local' && config.localLanguageMode === 'other') ? 1 : config.maxMergeCount,
                 maxGapMs: config.maxGapMs,
                 customPrompt: config.customPrompts?.find(p => p.id === config.selectedPromptId)?.content,
                 llmConfig: config.strategy === 'api' ? {
@@ -264,7 +267,7 @@ export const MergeModule: React.FC<MergeModuleProps> = ({ onBack }) => {
                         </button>
                         <div>
                             <h1 className="text-3xl font-bold bg-gradient-to-r from-blue-400 to-blue-600 bg-clip-text text-transparent">
-                                Merge Subtitles
+                                Merge or Filter Subtittles
                             </h1>
                             <p className="text-gray-400 mt-1">Intelligently merge fragmented subtitle lines</p>
                         </div>
@@ -288,18 +291,35 @@ export const MergeModule: React.FC<MergeModuleProps> = ({ onBack }) => {
                             <h3 className="text-lg font-semibold text-white">Configuration</h3>
 
                             {/* Language Selection */}
-                            <div className="space-y-2">
-                                <label className="text-sm font-medium text-gray-300">Source Language</label>
-                                <select
-                                    value={config.language}
-                                    onChange={(e) => setConfig({ ...config, language: e.target.value as LanguageCode })}
-                                    className="w-full bg-gray-900 border border-gray-700 rounded-lg p-2.5 text-white focus:ring-2 focus:ring-blue-500 outline-none"
-                                >
-                                    {(config.strategy === 'local' ? (['ja','en'] as LanguageCode[]) : (Object.keys(LANGUAGE_NAMES) as LanguageCode[])).map(code => (
-                                        <option key={code} value={code}>{LANGUAGE_NAMES[code]}</option>
-                                    ))}
-                                </select>
-                            </div>
+                            {config.strategy === 'local' ? (
+                                <div className="space-y-2">
+                                    <label className="text-sm font-medium text-gray-300">Local Model Language</label>
+                                    <select
+                                        value={config.localLanguageMode || 'en'}
+                                        onChange={(e) => setConfig({ ...config, localLanguageMode: e.target.value as any })}
+                                        className="w-full bg-gray-900 border border-gray-700 rounded-lg p-2.5 text-white focus:ring-2 focus:ring-blue-500 outline-none"
+                                    >
+                                        <option value="en">English</option>
+                                        <option value="other">Other Languages</option>
+                                    </select>
+                                    {config.localLanguageMode === 'other' && (
+                                        <p className="text-xs text-yellow-300">Local model for non-English runs filter only (no merging).</p>
+                                    )}
+                                </div>
+                            ) : (
+                                <div className="space-y-2">
+                                    <label className="text-sm font-medium text-gray-300">Source Language</label>
+                                    <select
+                                        value={config.language}
+                                        onChange={(e) => setConfig({ ...config, language: e.target.value as LanguageCode })}
+                                        className="w-full bg-gray-900 border border-gray-700 rounded-lg p-2.5 text-white focus:ring-2 focus:ring-blue-500 outline-none"
+                                    >
+                                        {(Object.keys(LANGUAGE_NAMES) as LanguageCode[]).map(code => (
+                                            <option key={code} value={code}>{LANGUAGE_NAMES[code]}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                            )}
 
                             {/* Strategy Selection */}
                             <div className="space-y-2">
@@ -309,7 +329,11 @@ export const MergeModule: React.FC<MergeModuleProps> = ({ onBack }) => {
                                     onChange={(e) => setConfig({ ...config, strategy: e.target.value as 'local' | 'api' })}
                                     className="w-full bg-gray-900 border border-gray-700 rounded-lg p-2.5 text-white focus:ring-2 focus:ring-blue-500 outline-none"
                                 >
-                                    <option value="local">Local (NLP-based, using `{config.language === 'ja' ? 'budoux' : 'compromise'}` )</option>
+                                    <option value="local">
+                                        { (config.localLanguageMode || 'en') === 'other'
+                                            ? 'Only filter patterns'
+                                            : 'Local (NLP-based, using compromise)' }
+                                    </option>
                                     <option value="api">AI Enhanced (LLM)</option>
                                 </select>
                             </div>
@@ -321,19 +345,13 @@ export const MergeModule: React.FC<MergeModuleProps> = ({ onBack }) => {
                                     type="number"
                                     min="1"
                                     max="10"
-                                    value={config.language === 'ja' && config.strategy === 'local' ? 1 : config.maxMergeCount}
-                                    disabled={config.language === 'ja' && config.strategy === 'local'}
+                                    value={config.strategy === 'local' && (config.localLanguageMode || 'en') !== 'en' ? 1 : config.maxMergeCount}
+                                    disabled={config.strategy === 'local' && (config.localLanguageMode || 'en') !== 'en'}
                                     onChange={(e) => setConfig({ ...config, maxMergeCount: parseInt(e.target.value) || 3 })}
-                                    className={`w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-white focus:ring-2 focus:ring-blue-500 outline-none ${config.language === 'ja' && config.strategy === 'local' ? 'opacity-50 cursor-not-allowed' : ''
+                                    className={`w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-white focus:ring-2 focus:ring-blue-500 outline-none ${config.strategy === 'local' && (config.localLanguageMode || 'en') !== 'en' ? 'opacity-50 cursor-not-allowed' : ''
                                         }`}
                                 />
-                                {config.language === 'ja' && config.strategy === 'local' ? (
-                                    <p className="text-xs text-yellow-500">
-                                        ⚠️ Local merging for Japanese is restricted to 1 line due to limited accuracy with Budoux. Use AI strategy for better merging.
-                                    </p>
-                                ) : (
-                                    <p className="text-xs text-gray-500">Maximum number of subtitle entries to merge (2-10)</p>
-                                )}
+                                <p className="text-xs text-gray-500">Maximum number of subtitle entries to merge (2-10)</p>
                             </div>
 
                             {/* Max Gap */}

@@ -26,20 +26,20 @@ self.onmessage = async (e: MessageEvent<TranslateRequest>) => {
             // Configure local model path
             env.localModelPath = modelPath;
 
-            // Send progress update
-            self.postMessage({
-                type: 'progress',
-                payload: { progress: 0.05 }
-            });
+            // @ts-ignore
+            const globalAny = self as any;
+            globalAny.__translatorCache = globalAny.__translatorCache || { translator: null as any, path: null as string | null };
 
-            // Load translation pipeline
-            const translator = await pipeline('translation', modelPath);
+            if (!globalAny.__translatorCache.translator || globalAny.__translatorCache.path !== modelPath) {
+                self.postMessage({ type: 'progress', payload: { progress: 0.05 } });
+                globalAny.__translatorCache.translator = await pipeline('translation', modelPath);
+                globalAny.__translatorCache.path = modelPath;
+                self.postMessage({ type: 'progress', payload: { progress: 0.15 } });
+            } else {
+                self.postMessage({ type: 'progress', payload: { progress: 0.15 } });
+            }
 
-            self.postMessage({
-                type: 'progress',
-                payload: { progress: 0.15 }
-            });
-
+            const translator = globalAny.__translatorCache.translator as any;
             const translatedItems: SubtitleItem[] = [];
 
             // Translate each item (1:1 mapping to preserve timestamps)
@@ -53,13 +53,13 @@ self.onmessage = async (e: MessageEvent<TranslateRequest>) => {
                 }
 
                 // Translate with source and target language codes
-                const result = await translator(item.text, {
+                const result: any = await translator(item.text, {
                     src_lang: sourceLang,
                     tgt_lang: targetLang
                 });
 
                 // Extract translated text
-                const translatedText = Array.isArray(result) ? result[0].translation_text : result.translation_text;
+                const translatedText = Array.isArray(result) ? (result[0] as any).translation_text : (result as any).translation_text;
 
                 translatedItems.push({
                     start: item.start,

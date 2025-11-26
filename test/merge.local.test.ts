@@ -17,7 +17,7 @@ describe('Local Merge Filtering', () => {
     expect(result.items[1].text).toBe('This is valid.')
   })
 
-  it('filters non-Japanese when language=ja', async () => {
+  it('returns items unchanged for non-English (filter-only path)', async () => {
     const items: SubtitleItem[] = [
       { start: 1000, end: 2000, text: 'こんにちは' },
       { start: 2000, end: 3000, text: '...' },
@@ -25,23 +25,21 @@ describe('Local Merge Filtering', () => {
       { start: 4000, end: 5000, text: 'Hello' },
       { start: 5000, end: 6000, text: '世界' }
     ]
-    const result = await mergeSubtitles(items, { strategy: 'local', language: 'ja', maxMergeCount: 1 })
-    expect(result.items).toHaveLength(2)
+    const result = await mergeSubtitles(items, { strategy: 'local', language: 'ja', localLanguageMode: 'other', maxMergeCount: 1 })
+    expect(result.items).toHaveLength(items.length)
     expect(result.items[0].text).toBe('こんにちは')
-    expect(result.items[1].text).toBe('世界')
+    expect(result.items[4].text).toBe('世界')
   })
 
-  it('merges Japanese lines using heuristics', async () => {
+  it('does not merge when localLanguageMode is other', async () => {
     const items: SubtitleItem[] = [
       { start: 1000, end: 2000, text: 'これは' },
       { start: 2000, end: 3000, text: 'ペンです' },
       { start: 3000, end: 4000, text: 'それは' },
       { start: 4000, end: 5000, text: '何ですか' }
     ]
-    const result = await mergeSubtitles(items, { strategy: 'local', language: 'ja', maxMergeCount: 5 })
-    expect(result.items).toHaveLength(2)
-    expect(result.items[0].text).toBe('これはペンです')
-    expect(result.items[1].text).toBe('それは何ですか')
+    const result = await mergeSubtitles(items, { strategy: 'local', language: 'ja', localLanguageMode: 'other', maxMergeCount: 5 })
+    expect(result.items).toHaveLength(items.length)
   })
 
   it('honors maxGapMs for local strategy', async () => {

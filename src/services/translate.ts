@@ -2,7 +2,7 @@ import type { SubtitleItem } from './subtitle';
 import { cleanSubtitleText } from './subtitle';
 import type { LLMProviderName } from './llm';
 import { callLLM } from './llm';
-import { DEFAULT_TRANSLATE_PROMPT } from './prompts';
+import { DEFAULT_TRANSLATE_PROMPT, applyPromptVariables } from './prompts';
 
 export type LanguageCode = 'en' | 'zh-CN' | 'hi' | 'es' | 'fr' | 'ar' | 'bn' | 'pt' | 'ru' | 'ur' |
     'id' | 'de' | 'ja' | 'tr' | 'ko' | 'mr' | 'te' | 'ta' | 'vi' | 'it';
@@ -53,6 +53,8 @@ export const NLLB_LANG_CODES: Record<LanguageCode, string> = {
     'it': 'ita_Latn'
 };
 
+let sharedTranslatorWorker: Worker | null = null;
+
 interface TranslateLocalOptions {
     sourceLang: LanguageCode;
     targetLang: LanguageCode;
@@ -72,6 +74,8 @@ interface TranslateAPIOptions {
     onProgress?: (progress: number) => void;
     systemPrompt?: string;
     onLog?: (message: string) => void;
+    speakers?: string[];
+    batchSize?: number;
 }
 
 /**
@@ -96,33 +100,25 @@ export async function translateLocal(
         }));
     }
 
-    // Use Web Worker for translation to avoid blocking main thread
     return new Promise((resolve, reject) => {
-        const worker = new Worker(new URL('../workers/translator.worker.ts', import.meta.url), {
-            type: 'module'
-        });
+        sharedTranslatorWorker = sharedTranslatorWorker || new Worker(new URL('../workers/translator.worker.ts', import.meta.url), { type: 'module' });
 
-        worker.onmessage = (e) => {
-            const { type, payload } = e.data;
-
+        sharedTranslatorWorker.onmessage = (e: MessageEvent) => {
+            const { type, payload } = (e.data || {}) as any;
             if (type === 'progress') {
                 onProgress?.(payload.progress);
             } else if (type === 'success') {
-                worker.terminate();
                 resolve(payload.translatedItems);
             } else if (type === 'error') {
-                worker.terminate();
                 reject(new Error(payload.message));
             }
         };
 
-        worker.onerror = (error) => {
-            worker.terminate();
+        sharedTranslatorWorker.onerror = (error: any) => {
             reject(error);
         };
 
-        // Send translation request to worker
-        worker.postMessage({
+        sharedTranslatorWorker.postMessage({
             type: 'translate',
             payload: {
                 items: cleanedItems,
@@ -141,7 +137,7 @@ export async function translateAPI(
     items: SubtitleItem[],
     options: TranslateAPIOptions
 ): Promise<{ items: SubtitleItem[]; tokenUsage: number }> {
-    const { sourceLang, targetLang, llmProvider, apiKey, model, baseURL, customCleanPatterns = [], onProgress, systemPrompt: systemPromptInput } = options;
+    const { sourceLang, targetLang, llmProvider, apiKey, model, baseURL, customCleanPatterns = [], onProgress, systemPrompt: systemPromptInput, speakers = [] } = options;
 
     if (!apiKey || !model) {
         throw new Error('API Key and Model are required for API translation.');
@@ -161,50 +157,86 @@ export async function translateAPI(
 
     const sourceName = LANGUAGE_NAMES[sourceLang];
     const targetName = LANGUAGE_NAMES[targetLang];
-    const systemPrompt = systemPromptInput || DEFAULT_TRANSLATE_PROMPT.content.replace('the source language', sourceName).replace('the target language', targetName);
+    const promptTemplate = systemPromptInput || DEFAULT_TRANSLATE_PROMPT.content;
 
-    // Translate each subtitle item (1:1 mapping)
-    for (let i = 0; i < cleanedItems.length; i++) {
-        const item = cleanedItems[i];
+    // Batch to reduce token usage and match merge-style input
+    const batchSize = Math.max(1, Math.min(options.batchSize ?? 200, 1000));
+    for (let startIdx = 0; startIdx < cleanedItems.length; startIdx += batchSize) {
+        const batch = cleanedItems.slice(startIdx, Math.min(startIdx + batchSize, cleanedItems.length));
+
+        const inputMap: Record<string, string> = {};
+        const idToLocalIndex: Record<string, number> = {};
+        batch.forEach((item, idx) => {
+            const id = String(startIdx + idx + 1);
+            inputMap[id] = item.text;
+            idToLocalIndex[id] = idx;
+        });
+
+        const prompt = applyPromptVariables(promptTemplate, {
+            sourceLang: sourceName,
+            targetLang: targetName,
+            speakers: JSON.stringify(speakers || []),
+            input: JSON.stringify(inputMap, null, 2)
+        });
 
         try {
             const response = await callLLM(
                 llmProvider,
                 { apiKey, model, baseURL },
                 [
-                    {
-                        role: 'system',
-                        content: systemPrompt
-                    },
-                    {
-                        role: 'user',
-                        content: item.text
-                    }
+                    { role: 'system', content: promptTemplate },
+                    { role: 'user', content: prompt }
                 ]
             );
-            options.onLog?.(`LLM ${llmProvider} status ${response.statusCode ?? '-'}: translated item ${i + 1}`);
-
-            translatedItems.push({
-                start: item.start,
-                end: item.end,
-                text: response.content.trim()
-            });
+            options.onLog?.(`LLM ${llmProvider} status ${response.statusCode ?? '-'}: translated batch ${Math.floor(startIdx / batchSize) + 1}`);
 
             if (response.usage) {
                 totalTokens += response.usage.total_tokens;
             }
 
+            // Extract JSON object
+            let content = response.content.trim();
+            const jsonMatch = content.match(/```json\n([\s\S]*?)\n```/) || content.match(/```([\s\S]*?)```/);
+            if (jsonMatch) {
+                content = jsonMatch[1];
+            } else {
+                const firstBrace = content.indexOf('{');
+                const lastBrace = content.lastIndexOf('}');
+                if (firstBrace !== -1 && lastBrace !== -1) {
+                    content = content.substring(firstBrace, lastBrace + 1);
+                }
+            }
+
+            const parsed = JSON.parse(content);
+            const resultObj: Record<string, string> = parsed && parsed.result && typeof parsed.result === 'object' && !Array.isArray(parsed.result)
+                ? parsed.result
+                : parsed;
+
+            if (!resultObj || typeof resultObj !== 'object' || Array.isArray(resultObj)) {
+                throw new Error('Invalid response format: expected an object of id -> translated text');
+            }
+
+            // Build translated items for this batch
+            Object.keys(inputMap).forEach((id) => {
+                const localIndex = idToLocalIndex[id];
+                const original = batch[localIndex];
+                const translated = (resultObj[id] ?? '').trim();
+                translatedItems.push({
+                    start: original.start,
+                    end: original.end,
+                    text: translated || original.text
+                });
+            });
+
             // Update progress
-            onProgress?.((i + 1) / cleanedItems.length);
+            const processed = Math.min(startIdx + batch.length, cleanedItems.length);
+            onProgress?.(processed / cleanedItems.length);
 
         } catch (error: any) {
             options.onLog?.(`LLM ${llmProvider} error: ${error.message}`);
-            throw new Error(`Translation failed at item ${i + 1}: ${error.message}`);
+            throw new Error(`Translation batch failed: ${error.message}`);
         }
     }
 
-    return {
-        items: translatedItems,
-        tokenUsage: totalTokens
-    };
+    return { items: translatedItems, tokenUsage: totalTokens };
 }

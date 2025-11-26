@@ -20,8 +20,11 @@ interface TranslateConfig {
     llmProvider: LLMProviderName;
     apiKey: string;
     model: string;
+    baseURL?: string;
     customPrompts: any[];
     selectedPromptId: string;
+    speakers?: string[];
+    batchSize: number;
 }
 
 interface TranslateModuleProps {
@@ -43,8 +46,11 @@ export const TranslateModule: React.FC<TranslateModuleProps> = ({ onBack }) => {
         llmProvider: 'deepseek',
         apiKey: '',
         model: '',
+        baseURL: '',
         customPrompts: [...DEFAULT_TRANSLATE_PROMPTS],
-        selectedPromptId: DEFAULT_TRANSLATE_PROMPTS[0].id
+        selectedPromptId: DEFAULT_TRANSLATE_PROMPTS[0].id,
+        speakers: [],
+        batchSize: 200
     };
 
     const [config, setConfig] = useState<TranslateConfig>(defaultConfig);
@@ -152,7 +158,10 @@ export const TranslateModule: React.FC<TranslateModuleProps> = ({ onBack }) => {
                     llmProvider: config.llmProvider,
                     apiKey: config.apiKey,
                     model: config.model,
+                    baseURL: config.baseURL,
                     customCleanPatterns: config.customCleanPatterns,
+                    speakers: config.speakers,
+                    batchSize: config.batchSize,
                     systemPrompt: config.customPrompts?.find((p: any) => p.id === config.selectedPromptId)?.content,
                     onProgress: (p) => setProgress(10 + p * 0.9),
                     onLog: (msg) => {
@@ -274,20 +283,7 @@ export const TranslateModule: React.FC<TranslateModuleProps> = ({ onBack }) => {
                                 </select>
                             </div>
 
-                            {/* Local Strategy: Model Path */}
-                            {config.strategy === 'local' && (
-                                <div className="space-y-2 pt-4 border-t border-gray-700">
-                                    <label className="text-xs text-gray-400">Model Path</label>
-                                    <input
-                                        type="text"
-                                        value={config.modelPath}
-                                        onChange={(e) => setConfig({ ...config, modelPath: e.target.value })}
-                                        placeholder="/path/to/nllb-200-distilled-600M"
-                                        className="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-white focus:ring-2 focus:ring-purple-500 outline-none font-mono text-sm"
-                                    />
-                                    <p className="text-xs text-gray-500">Local path to NLLB-200 model directory</p>
-                                </div>
-                            )}
+                            
 
                             {/* API Strategy: LLM Config */}
                             {config.strategy === 'api' && (
@@ -383,14 +379,26 @@ export const TranslateModule: React.FC<TranslateModuleProps> = ({ onBack }) => {
                 settings={{
                     modelPath: config.modelPath,
                     customPrompts: config.customPrompts,
-                    selectedPromptId: config.selectedPromptId
+                    selectedPromptId: config.selectedPromptId,
+                    llmProvider: config.llmProvider,
+                    llmApiKey: config.apiKey,
+                    llmModel: config.model,
+                    llmBaseURL: config.baseURL,
+                    speakers: config.speakers,
+                    batchSize: config.batchSize
                 }}
                 onSave={(settings: TranslateSettings) => {
                     setConfig({
                         ...config,
                         modelPath: settings.modelPath,
                         customPrompts: settings.customPrompts,
-                        selectedPromptId: settings.selectedPromptId
+                        selectedPromptId: settings.selectedPromptId,
+                        llmProvider: settings.llmProvider,
+                        apiKey: settings.llmApiKey,
+                        model: settings.llmModel,
+                        baseURL: settings.llmBaseURL,
+                        speakers: settings.speakers || [],
+                        batchSize: settings.batchSize ?? 200
                     });
                     setPersistReady(true);
                 }}

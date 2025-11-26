@@ -1,11 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { X, Plus, Edit, Eye, HelpCircle } from 'lucide-react';
 import { DEFAULT_TRANSLATE_PROMPTS, type CustomPrompt } from '../services/prompts';
+import type { LLMProviderName } from '../services/llm';
 
 export interface TranslateSettings {
   modelPath: string;
   customPrompts: CustomPrompt[];
   selectedPromptId: string;
+  llmProvider: LLMProviderName;
+  llmApiKey: string;
+  llmModel: string;
+  llmBaseURL?: string;
+  speakers?: string[];
+  batchSize: number;
 }
 
 interface TranslateSettingsModalProps {
@@ -20,6 +27,13 @@ export const TranslateSettingsModal: React.FC<TranslateSettingsModalProps> = ({ 
   const [customPrompts, setCustomPrompts] = useState<CustomPrompt[]>(settings.customPrompts || DEFAULT_TRANSLATE_PROMPTS);
   const [selectedPromptId, setSelectedPromptId] = useState<string>(settings.selectedPromptId || DEFAULT_TRANSLATE_PROMPTS[0].id);
   const [editingPrompt, setEditingPrompt] = useState<CustomPrompt | null>(null);
+  const [llmProvider, setLlmProvider] = useState<LLMProviderName>(settings.llmProvider);
+  const [llmApiKey, setLlmApiKey] = useState<string>(settings.llmApiKey);
+  const [llmModel, setLlmModel] = useState<string>(settings.llmModel);
+  const [llmBaseURL, setLlmBaseURL] = useState<string>(settings.llmBaseURL || '');
+  const [speakers, setSpeakers] = useState<string[]>(settings.speakers || []);
+  const [newSpeaker, setNewSpeaker] = useState('');
+  const [batchSize, setBatchSize] = useState<number>(settings.batchSize ?? 200);
 
   useEffect(() => {
     if (isOpen) {
@@ -31,7 +45,7 @@ export const TranslateSettingsModal: React.FC<TranslateSettingsModalProps> = ({ 
   if (!isOpen) return null;
 
   const handleSave = () => {
-    onSave({ modelPath, customPrompts, selectedPromptId });
+    onSave({ modelPath, customPrompts, selectedPromptId, llmProvider, llmApiKey, llmModel, llmBaseURL, speakers, batchSize });
     onClose();
   };
 
@@ -108,6 +122,151 @@ export const TranslateSettingsModal: React.FC<TranslateSettingsModalProps> = ({ 
             <div className="flex items-center gap-2">
               <input type="text" value={modelPath} onChange={(e) => setModelPath(e.target.value)} placeholder="/path/to/nllb-200-distilled-600M"
                      className="flex-1 bg-gray-900 border border-gray-700 rounded-lg p-2 text-white focus:ring-2 focus:ring-purple-500 outline-none font-mono text-sm" />
+            </div>
+          </div>
+
+          <div className="space-y-4 pb-6 border-b border-gray-700">
+            <h3 className="text-lg font-semibold text-white">LLM API Configuration</h3>
+            <p className="text-sm text-gray-400">Configure your LLM API for translation.</p>
+
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-gray-300">Provider</label>
+              <select
+                value={llmProvider}
+                onChange={(e) => setLlmProvider(e.target.value as LLMProviderName)}
+                className="w-full bg-gray-800 border border-gray-700 rounded-lg p-2.5 text-white focus:ring-2 focus:ring-purple-500 outline-none"
+              >
+                <option value="deepseek">DeepSeek</option>
+                <option value="volcengine">Volcengine</option>
+                <option value="dashscope">DashScope</option>
+              </select>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-gray-300">API Key</label>
+              <input
+                type="password"
+                value={llmApiKey}
+                onChange={(e) => setLlmApiKey(e.target.value)}
+                placeholder={`Enter your ${llmProvider} API key`}
+                className="w-full bg-gray-800 border border-gray-700 rounded-lg p-2 text-white focus:ring-2 focus:ring-purple-500 outline-none"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-gray-300">Model</label>
+              <input
+                type="text"
+                value={llmModel}
+                onChange={(e) => setLlmModel(e.target.value)}
+                placeholder={llmProvider === 'deepseek' ? 'deepseek-chat' : llmProvider === 'dashscope' ? 'qwen-turbo' : 'ep-XXXXXXXX'}
+                className="w-full bg-gray-800 border border-gray-700 rounded-lg p-2 text-white focus:ring-2 focus:ring-purple-500 outline-none"
+              />
+              <p className="text-xs text-gray-500">
+                {llmProvider === 'deepseek' ? 'e.g., deepseek-chat, deepseek-coder' : llmProvider === 'dashscope' ? 'e.g., qwen-turbo, qwen-plus' : 'e.g., Ark endpoint ID (ep-...)'}
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-gray-300">Base URL</label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={llmBaseURL}
+                  onChange={(e) => setLlmBaseURL(e.target.value)}
+                  placeholder={llmProvider === 'deepseek' ? 'https://api.deepseek.com' : llmProvider === 'volcengine' ? 'https://ark.cn-beijing.volces.com/api/v3' : 'https://dashscope.aliyuncs.com/compatible-mode/v1'}
+                  className="flex-1 bg-gray-800 border border-gray-700 rounded-lg p-2 text-white focus:ring-2 focus:ring-purple-500 outline-none font-mono text-sm"
+                />
+                {llmProvider === 'dashscope' && (
+                  <>
+                    <button onClick={() => setLlmBaseURL('https://dashscope.aliyuncs.com/compatible-mode/v1')} className="px-3 py-2 bg-gray-800 hover:bg-gray-700 border border-gray-700 rounded-lg text-xs text-gray-300">China</button>
+                    <button onClick={() => setLlmBaseURL('https://dashscope-intl.aliyuncs.com/compatible-mode/v1')} className="px-3 py-2 bg-gray-800 hover:bg-gray-700 border border-gray-700 rounded-lg text-xs text-gray-300">International</button>
+                  </>
+                )}
+              </div>
+              <p className="text-xs text-gray-500">Override the default endpoint for the selected provider.</p>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-gray-300">API Batch Size</label>
+              <input
+                type="number"
+                min={1}
+                max={1000}
+                value={batchSize}
+                onChange={(e) => setBatchSize(Math.max(1, Math.min(1000, Number(e.target.value) || 200)))}
+                className="w-full bg-gray-800 border border-gray-700 rounded-lg p-2 text-white focus:ring-2 focus:ring-purple-500 outline-none"
+                placeholder="200"
+              />
+              <p className="text-xs text-gray-500">Send this many subtitle lines per request (default 200).</p>
+            </div>
+          </div>
+
+          <div className="space-y-4 pb-6 border-b border-gray-700">
+            <h3 className="text-lg font-semibold text-white">Speakers (Optional)</h3>
+            <p className="text-sm text-gray-400">Provide known speaker names to help the LLM avoid translating them and use as context.</p>
+
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-gray-300">Add Speaker</label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newSpeaker}
+                  onChange={(e) => setNewSpeaker(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      const parts = newSpeaker.split(',').map(s => s.trim()).filter(Boolean);
+                      if (parts.length > 0) {
+                        const set = new Set(speakers);
+                        parts.forEach(p => set.add(p));
+                        setSpeakers(Array.from(set));
+                        setNewSpeaker('');
+                      }
+                    }
+                  }}
+                  placeholder="e.g., John,Mary (comma-separated)"
+                  className="flex-1 bg-gray-800 border border-gray-700 rounded-lg p-2 text-white placeholder-gray-500 focus:ring-2 focus:ring-purple-500 outline-none"
+                />
+                <button
+                  onClick={() => {
+                    const parts = newSpeaker.split(',').map(s => s.trim()).filter(Boolean);
+                    if (parts.length > 0) {
+                      const set = new Set(speakers);
+                      parts.forEach(p => set.add(p));
+                      setSpeakers(Array.from(set));
+                      setNewSpeaker('');
+                    }
+                  }}
+                  disabled={!newSpeaker.trim()}
+                  className="px-4 py-2 bg-purple-600 hover:bg-purple-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors"
+                >
+                  Add
+                </button>
+                <button
+                  onClick={() => setSpeakers([])}
+                  className="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                >
+                  Clear All
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-gray-300">Current Speakers ({speakers.length})</label>
+              {speakers.length === 0 ? (
+                <p className="text-sm text-gray-500 italic">No speakers configured</p>
+              ) : (
+                <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto pr-2">
+                  {speakers.map((spk, idx) => (
+                    <div key={idx} className="flex items-center gap-1 bg-gray-800 px-2 py-1 rounded-full border border-gray-700 max-w-[180px]" title={spk}>
+                      <span className="text-white text-sm truncate">{spk}</span>
+                      <button onClick={() => setSpeakers(speakers.filter((_, i) => i !== idx))} className="text-gray-400 hover:text-red-400" aria-label={`Remove ${spk}`}>
+                        <X size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 

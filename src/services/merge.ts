@@ -11,6 +11,7 @@ export type MergeStrategyType = 'local' | 'api';
 export interface MergeConfig {
     strategy: MergeStrategyType;
     language: LanguageCode;
+    localLanguageMode?: 'en' | 'other';
     maxMergeCount?: number;
     maxGapMs?: number; // Maximum gap between subtitles to allow merging (default: 3000ms)
     customPrompt?: string; // Custom prompt for LLM merging (optional, uses default if not provided)
@@ -32,10 +33,13 @@ export const mergeSubtitles = async (
     config: MergeConfig
 ): Promise<{ items: SubtitleItem[]; tokenUsage?: number }> => {
     if (config.strategy === 'local') {
+        if (config.localLanguageMode && config.localLanguageMode !== 'en') {
+            return { items };
+        }
         return {
             items: await mergeLocal(
                 items,
-                config.language,
+                'en',
                 config.maxMergeCount || 3,
                 config.maxGapMs || 3000
             )

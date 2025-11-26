@@ -9,7 +9,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   </React.StrictMode>,
 )
 
-// Use contextBridge
-window.ipcRenderer.on('main-process-message', (_event, message) => {
-  console.log(message)
-})
+// Use contextBridge (guarded in web preview)
+if ((window as any).ipcRenderer && typeof (window as any).ipcRenderer.on === 'function') {
+  (window as any).ipcRenderer.on('main-process-message', (_event: any, message: any) => {
+    console.log(message)
+  })
+}

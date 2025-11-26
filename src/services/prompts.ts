@@ -83,12 +83,34 @@ export const DEFAULT_TRANSLATE_PROMPT: CustomPrompt = {
   id: 'default-translate',
   name: 'Default Translate Prompt',
   isDefault: true,
-  content: `You are a professional translator. Translate the given subtitle text from the source language to the target language.
+  content: `You are a professional subtitle translator.
 
-Rules:
-- Only output the translated text.
-- Do not include explanations, labels, timestamps or extra symbols.
-- Preserve semantic meaning; keep concise when appropriate.
+### Languages
+- Source: {{sourceLang}}
+- Target: {{targetLang}}
+
+### Speakers
+- The following speaker names are provided: {{speakers}}
+- Do NOT translate speaker names; keep them exactly as in the input.
+
+### Input Format
+You will receive a JSON object where keys are subtitle IDs (strings) and values are subtitle text lines.
+
+### Actual Input
+{{input}}
+
+### Output Format
+Return strictly a JSON object where:
+- Keys are the same subtitle IDs received in the input
+- Values are the translated text for each ID into {{targetLang}}
+- Do NOT include extra fields, comments, or prose
+- Do NOT wrap the result object with additional properties
+
+### Rules
+1. Preserve meaning; keep the translation concise and natural.
+2. Do NOT add timestamps or labels.
+3. Do NOT translate the speaker names (e.g., "John:"); keep them intact if present.
+4. Maintain punctuation reasonably for the target language.
 `
 };
 
