@@ -5,15 +5,16 @@ import { ProcessStatus, LogEntry } from './ProcessStatus';
 import { SettingsModal, type AppSettings } from './SettingsModal';
 import { SubtitlePreview } from './SubtitlePreview';
 import { SubtitlePreviewModal } from './SubtitlePreviewModal';
-import { parseSubtitles, stringifySubtitles, cleanSubtitleText, DEFAULT_CLEAN_PATTERNS, DEFAULT_PRE_LLM_PATTERNS, DEFAULT_POST_LLM_PATTERNS } from '../services/subtitle';
+import { parseSubtitles, stringifySubtitles, cleanSubtitleText, DEFAULT_CLEAN_PATTERNS, DEFAULT_PRE_LLM_PATTERNS, DEFAULT_POST_LLM_PATTERNS, detectStartIndex } from '../services/subtitle';
 import { mergeSubtitles } from '../services/merge';
 import { config as configService } from '../services/config';
 import type { LLMProviderName } from '../services/llm';
 
 import { DEFAULT_PROMPTS, type CustomPrompt } from '../services/prompts';
+import { LANGUAGE_NAMES, type LanguageCode } from '../services/translate';
 
 interface MergeConfig {
-    language: 'en' | 'ja';
+    language: LanguageCode;
     maxMergeCount: number;
     maxGapMs: number;
     customCleanPatterns: string[];
@@ -23,8 +24,10 @@ interface MergeConfig {
     llmProvider: LLMProviderName;
     apiKey: string;
     model: string;
+    llmBaseURL?: string;
     customPrompts: CustomPrompt[];
     selectedPromptId: string;
+    speakers?: string[];
 }
 
 interface MergeModuleProps {
@@ -45,18 +48,22 @@ export const MergeModule: React.FC<MergeModuleProps> = ({ onBack }) => {
         llmProvider: 'deepseek',
         apiKey: '',
         model: '',
+        llmBaseURL: '',
         customPrompts: [...DEFAULT_PROMPTS],
-        selectedPromptId: DEFAULT_PROMPTS[0].id
+        selectedPromptId: DEFAULT_PROMPTS[0].id,
+        speakers: []
     };
 
     const [config, setConfig] = useState<MergeConfig>(defaultConfig);
     const [isConfigLoaded, setIsConfigLoaded] = useState(false);
+    const [persistReady, setPersistReady] = useState(false);
     const [logs, setLogs] = useState<LogEntry[]>([]);
     const [progress, setProgress] = useState(0);
     const [isProcessing, setIsProcessing] = useState(false);
     const [status, setStatus] = useState('');
     const [tokenUsage, setTokenUsage] = useState(0);
     const [resultContent, setResultContent] = useState<string | null>(null);
+    const [startIndex, setStartIndex] = useState<number>(1);
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
     const [isPreviewOpen, setIsPreviewOpen] = useState(false);
 
@@ -75,6 +82,12 @@ export const MergeModule: React.FC<MergeModuleProps> = ({ onBack }) => {
                     }
                     if (!savedConfig.postLlmPatterns) {
                         savedConfig.postLlmPatterns = [...DEFAULT_POST_LLM_PATTERNS];
+                    }
+                    if (!savedConfig.speakers) {
+                        savedConfig.speakers = [];
+                    }
+                    if (!savedConfig.llmBaseURL) {
+                        savedConfig.llmBaseURL = '';
                     }
 
                     // Sync default prompts: Ensure built-in prompts are always up-to-date
@@ -95,6 +108,7 @@ export const MergeModule: React.FC<MergeModuleProps> = ({ onBack }) => {
                     }
 
                     setConfig({ ...defaultConfig, ...savedConfig });
+                    setPersistReady(true);
                 }
             } catch (err) {
                 console.warn('Failed to load merge config:', err);
@@ -107,7 +121,7 @@ export const MergeModule: React.FC<MergeModuleProps> = ({ onBack }) => {
 
     // Save config to Electron store when it changes
     useEffect(() => {
-        if (!isConfigLoaded) return; // Don't save during initial load
+        if (!isConfigLoaded || !persistReady) return; // Save only after loaded or user explicitly saved
 
         const saveConfig = async () => {
             try {
@@ -117,7 +131,7 @@ export const MergeModule: React.FC<MergeModuleProps> = ({ onBack }) => {
             }
         };
         saveConfig();
-    }, [config, isConfigLoaded]);
+    }, [config, isConfigLoaded, persistReady]);
 
     const addLog = (message: string, type: 'info' | 'success' | 'error' = 'info') => {
         setLogs((prev) => [...prev, { timestamp: Date.now(), message, type }]);
@@ -138,6 +152,8 @@ export const MergeModule: React.FC<MergeModuleProps> = ({ onBack }) => {
 
             setStatus('Parsing subtitles...');
             let items = parseSubtitles(text);
+            const detectedStartIndex = detectStartIndex(text);
+            setStartIndex(detectedStartIndex);
             addLog(`Parsed ${items.length} subtitle items`, 'success');
 
             // Clean - Apply regex patterns
@@ -172,9 +188,17 @@ export const MergeModule: React.FC<MergeModuleProps> = ({ onBack }) => {
                 llmConfig: config.strategy === 'api' ? {
                     provider: config.llmProvider,
                     apiKey: config.apiKey,
-                    model: config.model
+                    model: config.model,
+                    baseURL: config.llmBaseURL
                 } : undefined,
-                onProgress: (p) => setProgress(30 + p * 0.7) // 30% -> 100%
+                postLLMPatterns: config.postLlmPatterns,
+                speakers: config.speakers,
+                startIndex: detectedStartIndex,
+                onProgress: (p) => setProgress(30 + p * 0.7),
+                onLog: (msg) => {
+                    const isError = /\berror:\b/i.test(msg) || /\bstatus\s+(4\d{2}|5\d{2})\b/.test(msg)
+                    addLog(msg, isError ? 'error' : 'info')
+                }
             });
 
             items = mergeResult.items;
@@ -195,7 +219,7 @@ export const MergeModule: React.FC<MergeModuleProps> = ({ onBack }) => {
             }
 
             // Export
-            const output = stringifySubtitles(items, 'srt');
+            const output = stringifySubtitles(items, 'srt', detectedStartIndex);
             setResultContent(output);
             setStatus('Completed');
             setProgress(100);
@@ -268,11 +292,12 @@ export const MergeModule: React.FC<MergeModuleProps> = ({ onBack }) => {
                                 <label className="text-sm font-medium text-gray-300">Source Language</label>
                                 <select
                                     value={config.language}
-                                    onChange={(e) => setConfig({ ...config, language: e.target.value as 'en' | 'ja' })}
+                                    onChange={(e) => setConfig({ ...config, language: e.target.value as LanguageCode })}
                                     className="w-full bg-gray-900 border border-gray-700 rounded-lg p-2.5 text-white focus:ring-2 focus:ring-blue-500 outline-none"
                                 >
-                                    <option value="ja">Japanese</option>
-                                    <option value="en">English</option>
+                                    {(config.strategy === 'local' ? (['ja','en'] as LanguageCode[]) : (Object.keys(LANGUAGE_NAMES) as LanguageCode[])).map(code => (
+                                        <option key={code} value={code}>{LANGUAGE_NAMES[code]}</option>
+                                    ))}
                                 </select>
                             </div>
 
@@ -386,8 +411,12 @@ export const MergeModule: React.FC<MergeModuleProps> = ({ onBack }) => {
                     llmProvider: config.llmProvider,
                     llmApiKey: config.apiKey,
                     llmModel: config.model,
+                    llmBaseURL: config.llmBaseURL,
                     customPrompts: config.customPrompts,
-                    selectedPromptId: config.selectedPromptId
+                    selectedPromptId: config.selectedPromptId,
+                    preLlmPatterns: config.preLlmPatterns,
+                    postLlmPatterns: config.postLlmPatterns,
+                    speakers: config.speakers
                 }}
                 onSave={(settings: AppSettings) => {
                     setConfig({
@@ -396,9 +425,14 @@ export const MergeModule: React.FC<MergeModuleProps> = ({ onBack }) => {
                         llmProvider: settings.llmProvider,
                         apiKey: settings.llmApiKey,
                         model: settings.llmModel,
+                        llmBaseURL: settings.llmBaseURL,
                         customPrompts: settings.customPrompts,
-                        selectedPromptId: settings.selectedPromptId
+                        selectedPromptId: settings.selectedPromptId,
+                        preLlmPatterns: settings.preLlmPatterns || config.preLlmPatterns,
+                        postLlmPatterns: settings.postLlmPatterns || config.postLlmPatterns,
+                        speakers: settings.speakers || []
                     });
+                    setPersistReady(true);
                 }}
             />
 

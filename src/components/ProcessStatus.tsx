@@ -71,24 +71,33 @@ export const ProcessStatus: React.FC<ProcessStatusProps> = ({
                 {logs.length === 0 && (
                     <div className="text-gray-600 italic">Waiting for tasks...</div>
                 )}
-                {logs.map((log, idx) => (
-                    <div key={idx} className="flex gap-2">
-                        <span className="text-gray-600 shrink-0">
-                            [{new Date(log.timestamp).toLocaleTimeString()}]
-                        </span>
-                        <span
-                            className={
-                                log.type === 'error'
-                                    ? 'text-red-400'
-                                    : log.type === 'success'
-                                        ? 'text-green-400'
-                                        : 'text-gray-300'
-                            }
-                        >
-                            {log.message}
-                        </span>
-                    </div>
-                ))}
+                {logs.map((log, idx) => {
+                    const isTokenNotice = /consumed\s+\d+\s+tokens/i.test(log.message);
+                    return (
+                        <div key={idx} className="flex gap-2">
+                            <span className="text-gray-600 shrink-0">
+                                [{new Date(log.timestamp).toLocaleTimeString()}]
+                            </span>
+                            {isTokenNotice ? (
+                                <span className="text-yellow-300 font-semibold flex items-center gap-1">
+                                    <Coins size={12} /> {log.message}
+                                </span>
+                            ) : (
+                                <span
+                                    className={
+                                        log.type === 'error'
+                                            ? 'text-red-400'
+                                            : log.type === 'success'
+                                                ? 'text-green-400'
+                                                : 'text-gray-300'
+                                    }
+                                >
+                                    {log.message}
+                                </span>
+                            )}
+                        </div>
+                    );
+                })}
             </div>
         </div>
     );

@@ -2,6 +2,7 @@ import type { SubtitleItem } from './subtitle';
 import { cleanSubtitleText } from './subtitle';
 import type { LLMProviderName } from './llm';
 import { callLLM } from './llm';
+import { DEFAULT_TRANSLATE_PROMPT } from './prompts';
 
 export type LanguageCode = 'en' | 'zh-CN' | 'hi' | 'es' | 'fr' | 'ar' | 'bn' | 'pt' | 'ru' | 'ur' |
     'id' | 'de' | 'ja' | 'tr' | 'ko' | 'mr' | 'te' | 'ta' | 'vi' | 'it';
@@ -66,8 +67,11 @@ interface TranslateAPIOptions {
     llmProvider: LLMProviderName;
     apiKey: string;
     model: string;
+    baseURL?: string;
     customCleanPatterns?: string[];
     onProgress?: (progress: number) => void;
+    systemPrompt?: string;
+    onLog?: (message: string) => void;
 }
 
 /**
@@ -137,7 +141,7 @@ export async function translateAPI(
     items: SubtitleItem[],
     options: TranslateAPIOptions
 ): Promise<{ items: SubtitleItem[]; tokenUsage: number }> {
-    const { sourceLang, targetLang, llmProvider, apiKey, model, customCleanPatterns = [], onProgress } = options;
+    const { sourceLang, targetLang, llmProvider, apiKey, model, baseURL, customCleanPatterns = [], onProgress, systemPrompt: systemPromptInput } = options;
 
     if (!apiKey || !model) {
         throw new Error('API Key and Model are required for API translation.');
@@ -157,6 +161,7 @@ export async function translateAPI(
 
     const sourceName = LANGUAGE_NAMES[sourceLang];
     const targetName = LANGUAGE_NAMES[targetLang];
+    const systemPrompt = systemPromptInput || DEFAULT_TRANSLATE_PROMPT.content.replace('the source language', sourceName).replace('the target language', targetName);
 
     // Translate each subtitle item (1:1 mapping)
     for (let i = 0; i < cleanedItems.length; i++) {
@@ -165,11 +170,11 @@ export async function translateAPI(
         try {
             const response = await callLLM(
                 llmProvider,
-                { apiKey, model },
+                { apiKey, model, baseURL },
                 [
                     {
                         role: 'system',
-                        content: `You are a professional translator. Translate the following subtitle text from ${sourceName} to ${targetName}. Only output the translated text, nothing else.`
+                        content: systemPrompt
                     },
                     {
                         role: 'user',
@@ -177,6 +182,7 @@ export async function translateAPI(
                     }
                 ]
             );
+            options.onLog?.(`LLM ${llmProvider} status ${response.statusCode ?? '-'}: translated item ${i + 1}`);
 
             translatedItems.push({
                 start: item.start,
@@ -192,6 +198,7 @@ export async function translateAPI(
             onProgress?.((i + 1) / cleanedItems.length);
 
         } catch (error: any) {
+            options.onLog?.(`LLM ${llmProvider} error: ${error.message}`);
             throw new Error(`Translation failed at item ${i + 1}: ${error.message}`);
         }
     }

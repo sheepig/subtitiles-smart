@@ -2,14 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { ArrowLeft, Play, Settings as SettingsIcon } from 'lucide-react';
 import { FileUpload } from './FileUpload';
 import { ProcessStatus, LogEntry } from './ProcessStatus';
-import { SettingsModal, type AppSettings } from './SettingsModal';
+import { TranslateSettingsModal, type TranslateSettings } from './TranslateSettingsModal';
 import { SubtitlePreview } from './SubtitlePreview';
 import { SubtitlePreviewModal } from './SubtitlePreviewModal';
-import { parseSubtitles, stringifySubtitles, DEFAULT_CLEAN_PATTERNS } from '../services/subtitle';
+import { parseSubtitles, stringifySubtitles, DEFAULT_CLEAN_PATTERNS, detectStartIndex } from '../services/subtitle';
 import { translateLocal, translateAPI, LANGUAGE_NAMES, type LanguageCode } from '../services/translate';
 import { config as configService } from '../services/config';
 import type { LLMProviderName } from '../services/llm';
-import { DEFAULT_PROMPTS } from '../services/prompts';
+import { DEFAULT_TRANSLATE_PROMPTS } from '../services/prompts';
 
 interface TranslateConfig {
     strategy: 'local' | 'api';
@@ -20,6 +20,8 @@ interface TranslateConfig {
     llmProvider: LLMProviderName;
     apiKey: string;
     model: string;
+    customPrompts: any[];
+    selectedPromptId: string;
 }
 
 interface TranslateModuleProps {
@@ -40,17 +42,21 @@ export const TranslateModule: React.FC<TranslateModuleProps> = ({ onBack }) => {
         customCleanPatterns: [...DEFAULT_CLEAN_PATTERNS],
         llmProvider: 'deepseek',
         apiKey: '',
-        model: ''
+        model: '',
+        customPrompts: [...DEFAULT_TRANSLATE_PROMPTS],
+        selectedPromptId: DEFAULT_TRANSLATE_PROMPTS[0].id
     };
 
     const [config, setConfig] = useState<TranslateConfig>(defaultConfig);
     const [isConfigLoaded, setIsConfigLoaded] = useState(false);
+    const [persistReady, setPersistReady] = useState(false);
     const [logs, setLogs] = useState<LogEntry[]>([]);
     const [progress, setProgress] = useState(0);
     const [isProcessing, setIsProcessing] = useState(false);
     const [status, setStatus] = useState('');
     const [tokenUsage, setTokenUsage] = useState(0);
     const [resultContent, setResultContent] = useState<string | null>(null);
+    const [startIndex, setStartIndex] = useState<number>(1);
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
     const [isPreviewOpen, setIsPreviewOpen] = useState(false);
 
@@ -64,7 +70,19 @@ export const TranslateModule: React.FC<TranslateModuleProps> = ({ onBack }) => {
                     if (!savedConfig.customCleanPatterns || savedConfig.customCleanPatterns.length === 0) {
                         savedConfig.customCleanPatterns = [...DEFAULT_CLEAN_PATTERNS];
                     }
+                    if (!savedConfig.customPrompts) {
+                        savedConfig.customPrompts = [...DEFAULT_TRANSLATE_PROMPTS];
+                        savedConfig.selectedPromptId = DEFAULT_TRANSLATE_PROMPTS[0].id;
+                    } else {
+                        const userPrompts = savedConfig.customPrompts.filter((p: any) => !p.isDefault);
+                        savedConfig.customPrompts = [...DEFAULT_TRANSLATE_PROMPTS, ...userPrompts];
+                        const allIds = savedConfig.customPrompts.map((p: any) => p.id);
+                        if (!allIds.includes(savedConfig.selectedPromptId)) {
+                            savedConfig.selectedPromptId = DEFAULT_TRANSLATE_PROMPTS[0].id;
+                        }
+                    }
                     setConfig({ ...defaultConfig, ...savedConfig });
+                    setPersistReady(true);
                 }
             } catch (err) {
                 console.warn('Failed to load translate config:', err);
@@ -77,7 +95,7 @@ export const TranslateModule: React.FC<TranslateModuleProps> = ({ onBack }) => {
 
     // Save config to Electron store when it changes
     useEffect(() => {
-        if (!isConfigLoaded) return; // Don't save during initial load
+        if (!isConfigLoaded || !persistReady) return; // Save only after loaded or user explicitly saved
 
         const saveConfig = async () => {
             try {
@@ -87,7 +105,7 @@ export const TranslateModule: React.FC<TranslateModuleProps> = ({ onBack }) => {
             }
         };
         saveConfig();
-    }, [config, isConfigLoaded]);
+    }, [config, isConfigLoaded, persistReady]);
 
     const addLog = (message: string, type: 'info' | 'success' | 'error' = 'info') => {
         setLogs((prev) => [...prev, { timestamp: Date.now(), message, type }]);
@@ -108,6 +126,8 @@ export const TranslateModule: React.FC<TranslateModuleProps> = ({ onBack }) => {
 
             setStatus('Parsing subtitles...');
             let items = parseSubtitles(text);
+            const detectedStartIndex = detectStartIndex(text);
+            setStartIndex(detectedStartIndex);
             addLog(`Parsed ${items.length} subtitle items`, 'success');
             setProgress(10);
 
@@ -133,7 +153,12 @@ export const TranslateModule: React.FC<TranslateModuleProps> = ({ onBack }) => {
                     apiKey: config.apiKey,
                     model: config.model,
                     customCleanPatterns: config.customCleanPatterns,
-                    onProgress: (p) => setProgress(10 + p * 0.9) // 10% -> 100%
+                    systemPrompt: config.customPrompts?.find((p: any) => p.id === config.selectedPromptId)?.content,
+                    onProgress: (p) => setProgress(10 + p * 0.9),
+                    onLog: (msg) => {
+                        const isError = /\berror:\b/i.test(msg) || /\bstatus\s+(4\d{2}|5\d{2})\b/.test(msg)
+                        addLog(msg, isError ? 'error' : 'info')
+                    }
                 });
                 items = result.items;
                 setTokenUsage(result.tokenUsage);
@@ -142,7 +167,7 @@ export const TranslateModule: React.FC<TranslateModuleProps> = ({ onBack }) => {
             }
 
             // Export
-            const output = stringifySubtitles(items, 'srt');
+            const output = stringifySubtitles(items, 'srt', detectedStartIndex);
             setResultContent(output);
             setStatus('Completed');
             setProgress(100);
@@ -272,22 +297,15 @@ export const TranslateModule: React.FC<TranslateModuleProps> = ({ onBack }) => {
                                     {/* Provider */}
                                     <div className="space-y-2">
                                         <label className="text-xs text-gray-400">Provider</label>
-                                        <div className="flex gap-2">
-                                            <button
-                                                onClick={() => setConfig({ ...config, llmProvider: 'deepseek' })}
-                                                className={`flex-1 py-2 px-3 rounded-lg transition-colors ${config.llmProvider === 'deepseek' ? 'bg-purple-600 text-white' : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
-                                                    }`}
-                                            >
-                                                DeepSeek
-                                            </button>
-                                            <button
-                                                onClick={() => setConfig({ ...config, llmProvider: 'volcengine' })}
-                                                className={`flex-1 py-2 px-3 rounded-lg transition-colors ${config.llmProvider === 'volcengine' ? 'bg-purple-600 text-white' : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
-                                                    }`}
-                                            >
-                                                Volcengine
-                                            </button>
-                                        </div>
+                                        <select
+                                            value={config.llmProvider}
+                                            onChange={(e) => setConfig({ ...config, llmProvider: e.target.value as any })}
+                                            className="w-full bg-gray-900 border border-gray-700 rounded-lg p-2.5 text-white focus:ring-2 focus:ring-purple-500 outline-none"
+                                        >
+                                            <option value="deepseek">DeepSeek</option>
+                                            <option value="volcengine">Volcengine</option>
+                                            <option value="dashscope">DashScope</option>
+                                        </select>
                                     </div>
 
                                     {/* Model */}
@@ -297,10 +315,11 @@ export const TranslateModule: React.FC<TranslateModuleProps> = ({ onBack }) => {
                                             type="text"
                                             value={config.model}
                                             onChange={(e) => setConfig({ ...config, model: e.target.value })}
-                                            placeholder={config.llmProvider === 'deepseek' ? 'deepseek-chat' : 'ep-2024...'}
+                                            placeholder={config.llmProvider === 'deepseek' ? 'deepseek-chat' : config.llmProvider === 'dashscope' ? 'qwen-turbo' : 'ep-2024...'}
                                             className="w-full bg-gray-900 border border-gray-700 rounded-lg p-2 text-white focus:ring-2 focus:ring-purple-500 outline-none"
                                         />
                                     </div>
+
 
                                     {/* API Key */}
                                     <div className="space-y-2">
@@ -358,25 +377,22 @@ export const TranslateModule: React.FC<TranslateModuleProps> = ({ onBack }) => {
             </div>
 
             {/* Settings Modal */}
-            <SettingsModal
+            <TranslateSettingsModal
                 isOpen={isSettingsOpen}
                 onClose={() => setIsSettingsOpen(false)}
                 settings={{
-                    customCleanPatterns: config.customCleanPatterns,
-                    llmProvider: config.llmProvider,
-                    llmApiKey: config.apiKey,
-                    llmModel: config.model,
-                    customPrompts: DEFAULT_PROMPTS,
-                    selectedPromptId: DEFAULT_PROMPTS[0].id
+                    modelPath: config.modelPath,
+                    customPrompts: config.customPrompts,
+                    selectedPromptId: config.selectedPromptId
                 }}
-                onSave={(settings: AppSettings) => {
+                onSave={(settings: TranslateSettings) => {
                     setConfig({
                         ...config,
-                        customCleanPatterns: settings.customCleanPatterns,
-                        llmProvider: settings.llmProvider,
-                        apiKey: settings.llmApiKey,
-                        model: settings.llmModel
+                        modelPath: settings.modelPath,
+                        customPrompts: settings.customPrompts,
+                        selectedPromptId: settings.selectedPromptId
                     });
+                    setPersistReady(true);
                 }}
             />
 

@@ -102,17 +102,29 @@ export const parseSubtitles = (content: string): SubtitleItem[] => {
     return items;
 };
 
-export const stringifySubtitles = (items: SubtitleItem[], format: 'srt' | 'vtt' = 'srt'): string => {
+export const stringifySubtitles = (items: SubtitleItem[], format: 'srt' | 'vtt' = 'srt', startIndex: number = 1): string => {
     const separator = format === 'srt' ? ',' : '.';
     let output = format === 'vtt' ? 'WEBVTT\n\n' : '';
 
     items.forEach((item, index) => {
-        if (format === 'srt') output += `${index + 1}\n`;
+        if (format === 'srt') output += `${startIndex + index}\n`;
         output += `${msToTime(item.start, separator)} --> ${msToTime(item.end, separator)}\n`;
         output += `${item.text}\n\n`;
     });
 
     return output;
+};
+
+export const detectStartIndex = (content: string): number => {
+    const normalized = content.replace(/\r\n/g, '\n');
+    const lines = normalized.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (/^\d+$/.test(line)) {
+            return parseInt(line, 10);
+        }
+    }
+    return 1;
 };
 
 /**

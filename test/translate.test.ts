@@ -40,7 +40,7 @@ class MockWorker {
 global.Worker = MockWorker as any;
 
 // Mock LLM
-vi.mock('./llm', () => ({
+vi.mock('../src/services/llm', () => ({
     callLLM: vi.fn().mockResolvedValue({
         content: 'Translated Text',
         usage: { total_tokens: 10 }
@@ -139,6 +139,25 @@ describe('Translation Service', () => {
             expect(result.items[0].text).toBe('Translated Text');
             expect(result.tokenUsage).toBeGreaterThan(0);
             expect(onProgress).toHaveBeenCalled();
+        });
+
+        it('should use custom system prompt when provided', async () => {
+            const spy = vi.fn().mockResolvedValue({ content: 'Translated Text' });
+            (await import('../src/services/llm')).callLLM = spy as any;
+
+            const customPrompt = 'Custom System Prompt';
+            await translateAPI(sampleItems, {
+                sourceLang: 'en',
+                targetLang: 'ja',
+                llmProvider: 'deepseek',
+                apiKey: 'test-key',
+                model: 'test-model',
+                systemPrompt: customPrompt
+            });
+
+            const args = spy.mock.calls[0][2];
+            expect(args[0].role).toBe('system');
+            expect(args[0].content).toBe(customPrompt);
         });
     });
 });

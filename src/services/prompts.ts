@@ -16,6 +16,12 @@ export const DEFAULT_MERGE_PROMPT: CustomPrompt = {
 ### Input Format
 You will receive a JSON object where keys are subtitle IDs and values are subtitle text.
 
+You may also receive a list of speaker names: {{speakers}}. Treat it as hints only.
+
+### Actual Input
+Here is the actual input data you MUST use for deciding merges:
+{{input}}
+
 ### Output Format
 You must strictly return a JSON object with the following structure:
 {
@@ -28,13 +34,16 @@ You must strictly return a JSON object with the following structure:
 
 ### Rules
 1. **Merge Logic**:
-   - Merge lines that belong to the same sentence.
-   - Do NOT merge lines if they are separated by a \`[GAP]\` marker in the text.
-   - Do NOT merge lines if they clearly belong to different speakers.
+   - Merge lines that form a single, complete sentence.
+   - Do NOT merge lines if they are separated by a \`[GAP]\` marker.
+   - Do NOT merge lines if they likely belong to different speakers.
+   - Use a conservative approach: when unsure, do not merge.
    - Respect the maximum merge count: do not merge more than {{maxMergeCount}} lines together.
 
 2. **Speaker Handling**:
-   - If the text contains speaker names (e.g., "John: Hello"), use this information to prevent merging lines from different speakers.
+   - Speaker labels may be present and their formats are not fixed. Infer them robustly from context.
+   - Use {{speakers}} only as non-binding hints; do not assume any specific label pattern.
+   - If two adjacent lines are likely from different speakers, do not merge.
    - Do NOT remove speaker names in the output structure (we only need the IDs).
 
 3. **Content Cleaning**:
@@ -50,8 +59,10 @@ Input:
   "1": "Hello,",
   "2": "how are",
   "3": "you?",
-  "4": "- I'm fine.",
-  "5": "- Good."
+  "4": "I'm fine.",
+  "5": "Good.",
+  "6": "(Narrator)",
+  "7": "Once upon a time..."
 }
 
 Output:
@@ -59,12 +70,29 @@ Output:
   "result": [
     ["1", "2", "3"],
     ["4"],
-    ["5"]
+    ["5"],
+    ["6"],
+    ["7"]
   ]
 }`
 };
 
 export const DEFAULT_PROMPTS: CustomPrompt[] = [DEFAULT_MERGE_PROMPT];
+
+export const DEFAULT_TRANSLATE_PROMPT: CustomPrompt = {
+  id: 'default-translate',
+  name: 'Default Translate Prompt',
+  isDefault: true,
+  content: `You are a professional translator. Translate the given subtitle text from the source language to the target language.
+
+Rules:
+- Only output the translated text.
+- Do not include explanations, labels, timestamps or extra symbols.
+- Preserve semantic meaning; keep concise when appropriate.
+`
+};
+
+export const DEFAULT_TRANSLATE_PROMPTS: CustomPrompt[] = [DEFAULT_TRANSLATE_PROMPT];
 
 // Helper function to apply variables to prompt template
 export function applyPromptVariables(
@@ -73,7 +101,7 @@ export function applyPromptVariables(
 ): string {
   let result = template;
   for (const [key, value] of Object.entries(variables)) {
-    result = result.replace(new RegExp(`\\{\\{${key}\\}\\}`, 'g'), String(value));
+    result = result.replace(new RegExp(`\{\{${key}\}\}`, 'g'), String(value));
   }
   return result;
 }

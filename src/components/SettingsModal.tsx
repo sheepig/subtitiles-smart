@@ -11,8 +11,10 @@ export interface AppSettings {
     llmProvider: LLMProviderName;
     llmApiKey: string;
     llmModel: string;
+    llmBaseURL?: string;
     customPrompts: CustomPrompt[]; // User's custom prompts
     selectedPromptId: string; // ID of the currently selected prompt
+    speakers?: string[];
 }
 
 interface SettingsModalProps {
@@ -101,7 +103,7 @@ const PromptEditor: React.FC<PromptEditorProps> = ({ prompt, onSave, onCancel })
                     <div className="space-y-2 flex flex-col h-full">
                         <label className="text-sm font-medium text-gray-300">Content</label>
                         <div className="text-xs text-gray-400 mb-1">
-                            Available variables: <code className="bg-gray-700 px-1 rounded">{'{{maxMergeCount}}'}</code>, <code className="bg-gray-700 px-1 rounded">{'{{maxGapMs}}'}</code>, <code className="bg-gray-700 px-1 rounded">{'{{input}}'}</code>.
+                            Available variables: <code className="bg-gray-700 px-1 rounded">{'{{maxMergeCount}}'}</code>, <code className="bg-gray-700 px-1 rounded">{'{{maxGapMs}}'}</code>, <code className="bg-gray-700 px-1 rounded">{'{{input}}'}</code>, <code className="bg-gray-700 px-1 rounded">{'{{speakers}}'}</code>.
                             <br />
                             <span className="text-yellow-500">Note: The prompt MUST instruct the LLM to return a JSON object with a "result" array of ID arrays (e.g., <code>{`{"result": [["1", "2"], ["3"]]}`}</code>) for the merge to work.</span>
                         </div>
@@ -151,9 +153,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
     const [llmProvider, setLlmProvider] = useState<LLMProviderName>(settings.llmProvider);
     const [llmApiKey, setLlmApiKey] = useState(settings.llmApiKey);
     const [llmModel, setLlmModel] = useState(settings.llmModel);
+    const [llmBaseURL, setLlmBaseURL] = useState<string>(settings.llmBaseURL || '');
     const [customPrompts, setCustomPrompts] = useState<CustomPrompt[]>(settings.customPrompts || DEFAULT_PROMPTS);
     const [selectedPromptId, setSelectedPromptId] = useState<string>(settings.selectedPromptId || DEFAULT_PROMPTS[0].id);
     const [editingPrompt, setEditingPrompt] = useState<CustomPrompt | null>(null);
+    const [speakers, setSpeakers] = useState<string[]>(settings.speakers || []);
+    const [newSpeaker, setNewSpeaker] = useState('');
 
     // Lock body scroll when modal is open
     useEffect(() => {
@@ -206,8 +211,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
             llmProvider,
             llmApiKey,
             llmModel,
+            llmBaseURL,
             customPrompts,
-            selectedPromptId
+            selectedPromptId,
+            speakers
         });
         onClose();
     };
@@ -257,26 +264,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
                         {/* Provider Selection */}
                         <div className="space-y-2">
                             <label className="text-sm font-medium text-gray-300">Provider</label>
-                            <div className="flex gap-2">
-                                <button
-                                    onClick={() => setLlmProvider('deepseek')}
-                                    className={`flex-1 py-2 px-3 rounded-lg transition-colors ${llmProvider === 'deepseek'
-                                        ? 'bg-blue-600 text-white'
-                                        : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
-                                        }`}
-                                >
-                                    DeepSeek
-                                </button>
-                                <button
-                                    onClick={() => setLlmProvider('volcengine')}
-                                    className={`flex-1 py-2 px-3 rounded-lg transition-colors ${llmProvider === 'volcengine'
-                                        ? 'bg-purple-600 text-white'
-                                        : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
-                                        }`}
-                                >
-                                    Volcengine
-                                </button>
-                            </div>
+                            <select
+                                value={llmProvider}
+                                onChange={(e) => setLlmProvider(e.target.value as LLMProviderName)}
+                                className="w-full bg-gray-800 border border-gray-700 rounded-lg p-2.5 text-white focus:ring-2 focus:ring-blue-500 outline-none"
+                            >
+                                <option value="deepseek">DeepSeek</option>
+                                <option value="volcengine">Volcengine</option>
+                                <option value="dashscope">DashScope</option>
+                            </select>
                         </div>
 
                         {/* API Key */}
@@ -298,14 +294,120 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
                                 type="text"
                                 value={llmModel}
                                 onChange={(e) => setLlmModel(e.target.value)}
-                                placeholder={llmProvider === 'deepseek' ? 'deepseek-chat' : 'Doubao-pro-4k'}
+                                placeholder={llmProvider === 'deepseek' ? 'deepseek-chat' : llmProvider === 'dashscope' ? 'qwen-turbo' : 'ep-XXXXXXXX (Ark endpoint ID)'}
                                 className="w-full bg-gray-800 border border-gray-700 rounded-lg p-2 text-white focus:ring-2 focus:ring-blue-500 outline-none"
                             />
                             <p className="text-xs text-gray-500">
                                 {llmProvider === 'deepseek'
                                     ? 'e.g., deepseek-chat, deepseek-coder'
-                                    : 'e.g., Doubao-pro-4k, Doubao-lite-4k'}
+                                    : llmProvider === 'dashscope'
+                                    ? 'e.g., qwen-turbo, qwen-plus'
+                                    : 'e.g., Ark endpoint ID (ep-...), Doubao-*'}
                             </p>
+                        </div>
+
+                        {/* Base URL */}
+                        <div className="space-y-2">
+                            <label className="text-sm font-medium text-gray-300">Base URL</label>
+                            <div className="flex gap-2">
+                                <input
+                                    type="text"
+                                    value={llmBaseURL}
+                                    onChange={(e) => setLlmBaseURL(e.target.value)}
+                                    placeholder={llmProvider === 'deepseek' ? 'https://api.deepseek.com' : llmProvider === 'volcengine' ? 'https://ark.cn-beijing.volces.com/api/v3' : 'https://dashscope.aliyuncs.com/compatible-mode/v1'}
+                                    className="flex-1 bg-gray-800 border border-gray-700 rounded-lg p-2 text-white focus:ring-2 focus:ring-blue-500 outline-none font-mono text-sm"
+                                />
+                                {llmProvider === 'dashscope' && (
+                                    <>
+                                        <button
+                                            onClick={() => setLlmBaseURL('https://dashscope.aliyuncs.com/compatible-mode/v1')}
+                                            className="px-3 py-2 bg-gray-800 hover:bg-gray-700 border border-gray-700 rounded-lg text-xs text-gray-300"
+                                        >China</button>
+                                        <button
+                                            onClick={() => setLlmBaseURL('https://dashscope-intl.aliyuncs.com/compatible-mode/v1')}
+                                            className="px-3 py-2 bg-gray-800 hover:bg-gray-700 border border-gray-700 rounded-lg text-xs text-gray-300"
+                                        >International</button>
+                                    </>
+                                )}
+                            </div>
+                            <p className="text-xs text-gray-500">Override the default endpoint for the selected provider.</p>
+                        </div>
+                    </div>
+
+                    {/* Speakers Section */}
+                    <div className="space-y-4 pb-6 border-b border-gray-700">
+                        <h3 className="text-lg font-semibold text-white">Speakers (Optional)</h3>
+                        <p className="text-sm text-gray-400">Provide known speaker names to help the LLM avoid merging lines from different speakers.</p>
+
+                        <div className="space-y-2">
+                            <label className="text-sm font-medium text-gray-300">Add Speaker</label>
+                            <div className="flex gap-2">
+                                <input
+                                    type="text"
+                                    value={newSpeaker}
+                                    onChange={(e) => setNewSpeaker(e.target.value)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                            const parts = newSpeaker.split(',').map(s => s.trim()).filter(Boolean);
+                                            if (parts.length > 0) {
+                                                const set = new Set(speakers);
+                                                parts.forEach(p => set.add(p));
+                                                setSpeakers(Array.from(set));
+                                                setNewSpeaker('');
+                                            }
+                                        }
+                                    }}
+                                    placeholder="e.g., John,Mary (comma-separated)"
+                                    className="flex-1 bg-gray-800 border border-gray-700 rounded-lg p-2 text-white placeholder-gray-500 focus:ring-2 focus:ring-blue-500 outline-none"
+                                />
+                                <button
+                                    onClick={() => {
+                                        const parts = newSpeaker.split(',').map(s => s.trim()).filter(Boolean);
+                                        if (parts.length > 0) {
+                                            const set = new Set(speakers);
+                                            parts.forEach(p => set.add(p));
+                                            setSpeakers(Array.from(set));
+                                            setNewSpeaker('');
+                                        }
+                                    }}
+                                    disabled={!newSpeaker.trim()}
+                                    className="px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors"
+                                >
+                                    Add
+                                </button>
+                                <button
+                                    onClick={() => setSpeakers([])}
+                                    className="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+                                >
+                                    Clear All
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="space-y-2">
+                            <label className="text-sm font-medium text-gray-300">Current Speakers ({speakers.length})</label>
+                            {speakers.length === 0 ? (
+                                <p className="text-sm text-gray-500 italic">No speakers configured</p>
+                            ) : (
+                                <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto pr-2">
+                                    {speakers.map((spk, idx) => (
+                                        <div
+                                            key={idx}
+                                            className="flex items-center gap-1 bg-gray-800 px-2 py-1 rounded-full border border-gray-700 max-w-[180px]"
+                                            title={spk}
+                                        >
+                                            <span className="text-white text-sm truncate">{spk}</span>
+                                            <button
+                                                onClick={() => setSpeakers(speakers.filter((_, i) => i !== idx))}
+                                                className="text-gray-400 hover:text-red-400"
+                                                aria-label={`Remove ${spk}`}
+                                            >
+                                                <X size={14} />
+                                            </button>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
                         </div>
                     </div>
 
@@ -423,22 +525,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
                             {getCurrentPatterns().patterns.length === 0 ? (
                                 <p className="text-sm text-gray-500 italic">No patterns configured</p>
                             ) : (
-                                <div className="space-y-2 max-h-48 overflow-y-auto pr-2">
+                                <div className="flex flex-wrap gap-2 max-h-48 overflow-y-auto pr-2">
                                     {getCurrentPatterns().patterns.map((pattern, index) => {
                                         const description = PATTERN_DESCRIPTIONS[pattern];
+                                        const maxWidth = Math.min(400, Math.max(120, pattern.length * 8));
                                         return (
-                                            <div key={index} className="flex items-center justify-between bg-gray-800 p-3 rounded-lg border border-gray-700 group">
-                                                <div className="flex flex-col">
-                                                    <code className="text-blue-400 font-mono text-sm">{pattern}</code>
-                                                    {description && (
-                                                        <span className="text-xs text-gray-500">{description}</span>
-                                                    )}
-                                                </div>
+                                            <div
+                                                key={index}
+                                                className="flex items-center gap-1 bg-gray-800 px-2 py-1 rounded-full border border-gray-700"
+                                                title={description ? `${pattern} — ${description}` : pattern}
+                                                style={{ maxWidth }}
+                                            >
+                                                <code className="text-blue-400 font-mono text-sm truncate">{pattern}</code>
                                                 <button
                                                     onClick={() => handleRemovePattern(index)}
-                                                    className="text-gray-500 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-all"
+                                                    className="text-gray-400 hover:text-red-400"
+                                                    aria-label={`Remove pattern ${pattern}`}
                                                 >
-                                                    <Trash2 size={18} />
+                                                    <X size={14} />
                                                 </button>
                                             </div>
                                         );

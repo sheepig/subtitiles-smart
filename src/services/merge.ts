@@ -1,6 +1,8 @@
-import { SubtitleItem } from './subtitle';
+import { SubtitleItem, cleanSubtitleText, DEFAULT_POST_LLM_PATTERNS } from './subtitle';
+import type { LanguageCode } from './translate';
 import { callLLM, LLMProviderName } from './llm';
 import { loadDefaultJapaneseParser } from 'budoux';
+import nlp from 'compromise';
 
 import { applyPromptVariables, DEFAULT_MERGE_PROMPT } from './prompts';
 
@@ -8,7 +10,7 @@ export type MergeStrategyType = 'local' | 'api';
 
 export interface MergeConfig {
     strategy: MergeStrategyType;
-    language: 'en' | 'ja';
+    language: LanguageCode;
     maxMergeCount?: number;
     maxGapMs?: number; // Maximum gap between subtitles to allow merging (default: 3000ms)
     customPrompt?: string; // Custom prompt for LLM merging (optional, uses default if not provided)
@@ -16,8 +18,13 @@ export interface MergeConfig {
         provider: LLMProviderName;
         apiKey: string;
         model: string;
+        baseURL?: string;
     };
+    postLLMPatterns?: string[];
+    speakers?: string[];
     onProgress?: (progress: number) => void;
+    onLog?: (message: string) => void;
+    startIndex?: number;
 }
 
 export const mergeSubtitles = async (
@@ -267,7 +274,10 @@ const mergeApi = async (
         // We use global index to ensure uniqueness if needed, but for prompt we can use local batch index 
         // effectively if we map back correctly. However, to avoid confusion, let's use string IDs "1", "2"...
         const inputMap: Record<string, string> = {};
+        const idToLocalIndex: Record<string, number> = {};
         const maxGapMs = config.maxGapMs || 3000;
+        const globalStart = config.startIndex ?? 1;
+        const baseIndex = items.indexOf(batch[0]);
 
         batch.forEach((item, idx) => {
             let text = item.text;
@@ -279,14 +289,17 @@ const mergeApi = async (
                     text += ' [GAP]';
                 }
             }
-            inputMap[String(idx + 1)] = text;
+            const globalId = String(globalStart + baseIndex + idx);
+            inputMap[globalId] = text;
+            idToLocalIndex[globalId] = idx;
         });
 
         // Apply variables to prompt
         const prompt = applyPromptVariables(promptTemplate, {
             maxMergeCount: config.maxMergeCount || 3,
             maxGapMs: config.maxGapMs || 3000,
-            input: JSON.stringify(inputMap, null, 2) // Pretty print for LLM readability
+            input: JSON.stringify(inputMap, null, 2), // Pretty print for LLM readability
+            speakers: JSON.stringify(config.speakers || [])
         });
 
         try {
@@ -295,6 +308,9 @@ const mergeApi = async (
                 { apiKey: config.llmConfig.apiKey, model: config.llmConfig.model },
                 [{ role: 'user', content: prompt }]
             );
+            if (config.onLog) {
+                config.onLog(`LLM ${config.llmConfig.provider} status ${response.statusCode ?? '-'}: merged chunk`);
+            }
 
             if (response.usage) {
                 totalTokens += response.usage.total_tokens;
@@ -327,8 +343,8 @@ const mergeApi = async (
             for (const group of resultGroups) {
                 if (group.length === 0) continue;
 
-                // Map string IDs back to batch indices (0-based)
-                const indices = group.map(id => parseInt(id) - 1);
+                // Map string IDs back to local batch indices using idToLocalIndex
+                const indices = group.map(id => idToLocalIndex[id]).filter((v) => typeof v === 'number');
 
                 // Validate indices
                 const validIndices = indices.filter(idx => idx >= 0 && idx < batch.length);
@@ -342,18 +358,21 @@ const mergeApi = async (
                 // But since we are merging full lines, we should probably check language.
                 const separator = config.language === 'ja' ? '\u3000' : ' ';
                 const mergedText = validIndices.map(idx => batch[idx].text).join(separator).trim();
+                const cleanedText = cleanSubtitleText(mergedText, (config.postLLMPatterns && config.postLLMPatterns.length > 0) ? config.postLLMPatterns : DEFAULT_POST_LLM_PATTERNS);
 
                 mergedItems.push({
                     start: firstItem.start,
                     end: lastItem.end,
-                    text: mergedText
+                    text: cleanedText
                 });
             }
 
-        } catch (err) {
+        } catch (err: any) {
+            if (config.onLog) {
+                config.onLog(`LLM ${config.llmConfig?.provider} error: ${err.message}`);
+            }
             console.error('Error in API merge chunk:', err);
-            // Fallback: just add original items if API fails for a chunk
-            mergedItems.push(...batch);
+            throw err;
         }
 
         processedCount += batch.length;
